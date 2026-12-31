@@ -78,6 +78,10 @@ chmod +x "$STAGE/install-anypaste-macos.sh"
 cat > "$STAGE/notes.md" <<EOF
 ## AnyPaste $VERSION (macOS)
 
+新增「按标签输入」。从菜单栏触发，每个标签输入后自动按回车。在「设置 → 通用」可调整分隔符（默认英文逗号）和标签间等待时间（默认 1 秒）。按 Esc 可中止。
+
+New in this release — Choose 按标签输入 from the menu bar to type each tag and press Return. Customize the separator and pause in Settings → General. Defaults are a comma and one second. Press Esc to stop.
+
 Install:
 
 \`\`\`bash

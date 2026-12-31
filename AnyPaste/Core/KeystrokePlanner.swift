@@ -12,6 +12,13 @@ struct Stroke {
     let text: String
 }
 
+/// One step in tag mode: an item's strokes (ending in real Return), or a
+/// cancellable pause between two items. Never ends with `wait`.
+enum TagStep {
+    case strokes([Stroke])
+    case wait(milliseconds: Int)
+}
+
 /// Pure translation of clipboard text into the keystroke sequence. Kept free of
 /// side effects so it can be covered by the built-in self test.
 enum KeystrokePlanner {
@@ -53,5 +60,39 @@ enum KeystrokePlanner {
             }
         }
         return strokes
+    }
+
+    static func tagSteps(
+        for text: String,
+        separator: String,
+        returnDelayMs: Int,
+        layout: KeyboardLayout = .shared
+    ) -> [TagStep] {
+        guard !separator.isEmpty else { return [] }
+
+        let items = text.components(separatedBy: separator).compactMap { raw -> String? in
+            // Keep embedded line breaks / tabs from submitting early or moving
+            // focus, and strip backspace/control keys with special meanings.
+            let safe = String(raw.compactMap { character -> Character? in
+                if character.isNewline || character == "\t" { return " " }
+                switch character {
+                case "\u{8}", "\u{0}", "\u{7}", "\u{1B}": return nil
+                default: return character
+                }
+            }).trimmingCharacters(in: .whitespacesAndNewlines)
+            return safe.isEmpty ? nil : safe
+        }
+
+        let waitMs = AppSettings.clampTagReturnDelayMs(returnDelayMs)
+        var steps: [TagStep] = []
+        for (index, item) in items.enumerated() {
+            var strokes = strokes(for: item, layout: layout)
+            strokes.append(Stroke(keyCode: returnKey, flags: [], text: "\r"))
+            steps.append(.strokes(strokes))
+            if index < items.count - 1 {
+                steps.append(.wait(milliseconds: waitMs))
+            }
+        }
+        return steps
     }
 }

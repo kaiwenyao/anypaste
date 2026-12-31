@@ -87,6 +87,87 @@ enum Diagnostics {
         let settings = AppSettings.shared
         add("prefs.hotkey", settings.hotKey.isUsable, "当前热键=\(settings.hotKey.displayString)")
 
+        // Tag mode: pure planning checks (never posts keystrokes).
+        let normalTagText = KeystrokePlanner.strokes(for: "a,b", layout: layout)
+        add(
+            "tag.normalModeUnchanged",
+            normalTagText.count == 3 && normalTagText.allSatisfy { $0.keyCode != KeystrokePlanner.returnKey },
+            "普通模式逗号仍为普通字符,不自动追加 Return"
+        )
+
+        let defaultsOK = AppSettings.defaultTagSeparator == ","
+            && AppSettings.defaultTagReturnDelayMs == 1000
+            && AppSettings.clampTagReturnDelayMs(-5) == 100
+            && AppSettings.clampTagReturnDelayMs(100) == 100
+            && AppSettings.clampTagReturnDelayMs(1000) == 1000
+            && AppSettings.clampTagReturnDelayMs(2000) == 2000
+            && AppSettings.clampTagReturnDelayMs(99_999) == 10_000
+        add("tag.prefDefaultsAndRange", defaultsOK, "默认分隔符=英文逗号,默认回车等待=1秒,范围=0.1–10秒")
+
+        func itemTexts(_ steps: [TagStep]) -> [String] {
+            steps.compactMap { step in
+                guard case .strokes(let strokes) = step else { return nil }
+                return strokes.dropLast().map(\.text).joined()
+            }
+        }
+
+        let delimiterCases: [(input: String, separator: String, expected: [String])] = [
+            (" a , , b , c ", ",", ["a", "b", "c"]),
+            ("甲，乙，  ，丙", "，", ["甲", "乙", "丙"]),
+            ("one two  three", " ", ["one", "two", "three"]),
+            ("a::b:c::::d", "::", ["a", "b:c", "d"]),
+        ]
+        let delimitersOK = delimiterCases.allSatisfy {
+            itemTexts(KeystrokePlanner.tagSteps(
+                for: $0.input, separator: $0.separator, returnDelayMs: 1000, layout: layout
+            )) == $0.expected
+        }
+        add("tag.literalDelimitersAndTrim", delimitersOK, "字面匹配:英文/中文逗号、空格、多字符;trim 并跳过空项")
+
+        let boundarySteps = KeystrokePlanner.tagSteps(
+            for: " a\nb\tc\u{8} , , 最后 ",
+            separator: ",",
+            returnDelayMs: 2000,
+            layout: layout
+        )
+        let groups: [[Stroke]] = boundarySteps.compactMap { step in
+            if case .strokes(let strokes) = step { return strokes }
+            return nil
+        }
+        var waits: [Int] = []
+        for step in boundarySteps {
+            if case .wait(let ms) = step { waits.append(ms) }
+        }
+        let endsWithReturn = groups.allSatisfy {
+            $0.last?.keyCode == KeystrokePlanner.returnKey && $0.last?.text == "\r"
+                && $0.dropLast().allSatisfy {
+                    $0.keyCode != KeystrokePlanner.returnKey
+                        && $0.keyCode != KeystrokePlanner.tabKey
+                        && $0.keyCode != KeystrokePlanner.deleteKey
+                }
+        }
+        func isStrokes(_ step: TagStep) -> Bool {
+            if case .strokes = step { return true }
+            return false
+        }
+        let lastIsItem = groups.count == 2 && waits == [2000]
+            && boundarySteps.last.map(isStrokes) == true
+        add(
+            "tag.returnAndWaitBoundaries",
+            endsWithReturn && lastIsItem && itemTexts(boundarySteps) == ["a b c", "最后"],
+            "每项(含末项)恰好一次真实 Return;仅项间等待(\(waits) ms);标签内换行/Tab/退格不泄漏"
+        )
+
+        let singleSteps = KeystrokePlanner.tagSteps(for: "only", separator: ",", returnDelayMs: 1000, layout: layout)
+        let allEmptySteps = KeystrokePlanner.tagSteps(for: " ,  ,\t\n ", separator: ",", returnDelayMs: 1000, layout: layout)
+        let emptySepSteps = KeystrokePlanner.tagSteps(for: "a,b", separator: "", returnDelayMs: 1000, layout: layout)
+        let singleNoWait = singleSteps.count == 1 && singleSteps.first.map(isStrokes) == true
+        add(
+            "tag.emptyAndSingleItem",
+            singleNoWait && allEmptySteps.isEmpty && emptySepSteps.isEmpty,
+            "单项无等待;全空或空分隔符计划为空(不发键)"
+        )
+
         // Version display contract: Settings explains both numbers, so both must
         // stay parseable and a build number must remain a positive integer.
         let parsedBuild = Int(AppInfo.build) ?? 0

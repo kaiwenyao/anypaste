@@ -148,8 +148,8 @@ final class AppController: ObservableObject {
 
     // MARK: - Typing
 
-    func typeClipboardNow(fromMenu: Bool) {
-        AppLog.info("触发输入(fromMenu=\(fromMenu))")
+    func typeClipboardNow(fromMenu: Bool, byTag: Bool = false) {
+        AppLog.info("触发输入(fromMenu=\(fromMenu), byTag=\(byTag))")
         guard !isTyping else { return }
         guard settings.isEnabled else {
             HUDWindow.show("AnyPaste 已暂停")
@@ -178,7 +178,7 @@ final class AppController: ObservableObject {
         // previously focused app; the hotkey path can start almost immediately.
         let delay = fromMenu ? settings.menuTriggerDelayMs : 60
         DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(delay)) { [weak self] in
-            self?.beginTyping(text)
+            self?.beginTyping(text, byTag: byTag)
         }
     }
 
@@ -186,34 +186,51 @@ final class AppController: ObservableObject {
         KeystrokeTyper.shared.cancel()
     }
 
-    private func beginTyping(_ text: String) {
+    private func beginTyping(_ text: String, byTag: Bool) {
         guard !isTyping else { return }
         isTyping = true
         sent = 0
         total = text.count
         lastMessage = nil
 
-        KeystrokeTyper.shared.start(
-            text: text,
-            delayMs: settings.delayMs,
-            progress: { [weak self] sent, total in
-                self?.sent = sent
-                self?.total = total
-            },
-            completion: { [weak self] result in
-                guard let self else { return }
-                self.isTyping = false
-                switch result {
-                case .success(let count):
-                    AppLog.info("输入完成,共 \(count) 个字符")
-                    self.lastMessage = "已输入 \(count) 个字符"
-                case .failure(let error):
-                    AppLog.error("输入失败: \(error.localizedDescription)")
-                    self.lastMessage = error.localizedDescription
-                    HUDWindow.show(error.localizedDescription)
-                }
+        let progress: (Int, Int) -> Void = { [weak self] sent, total in
+            self?.sent = sent
+            self?.total = total
+        }
+        let completion: (Result<Int, Error>) -> Void = { [weak self] result in
+            guard let self else { return }
+            self.isTyping = false
+            switch result {
+            case .success(let count) where byTag && count == 0:
+                self.lastMessage = "没有可输入的标签"
+                HUDWindow.show("剪贴板中没有可输入的标签")
+            case .success(let count):
+                AppLog.info(byTag ? "标签输入完成,共 \(count) 个按键" : "输入完成,共 \(count) 个字符")
+                self.lastMessage = byTag ? "已完成标签输入(含 \(count) 个按键)" : "已输入 \(count) 个字符"
+            case .failure(let error):
+                AppLog.error("输入失败: \(error.localizedDescription)")
+                self.lastMessage = error.localizedDescription
+                HUDWindow.show(error.localizedDescription)
             }
-        )
+        }
+
+        if byTag {
+            KeystrokeTyper.shared.startTags(
+                text: text,
+                separator: settings.tagSeparator,
+                returnDelayMs: settings.tagReturnDelayMs,
+                delayMs: settings.delayMs,
+                progress: progress,
+                completion: completion
+            )
+        } else {
+            KeystrokeTyper.shared.start(
+                text: text,
+                delayMs: settings.delayMs,
+                progress: progress,
+                completion: completion
+            )
+        }
     }
 
     // MARK: - Menu bar presentation

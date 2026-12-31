@@ -104,6 +104,7 @@ This removes the app, preferences, logs, `~/Library/Application Support/AnyPaste
 | Action | How |
 |---|---|
 | Type the clipboard | `⌃⇧V`, or menu bar icon → Type Clipboard Now |
+| Type by tag | Menu bar icon → Type by Tag ("按标签输入"; no separate hotkey) |
 | Stop typing | `Esc`, or menu bar → Stop Typing |
 | Pause / resume the hotkey | Menu bar → Enable Hotkey |
 | Open Settings | Menu bar icon or Dock icon → Settings… |
@@ -117,6 +118,17 @@ By default AnyPaste lives in the menu bar and also shows a Dock icon; clicking t
 The hotkey, per-character delay (0–20 ms, default 5 ms), menu bar progress, the Dock icon, and launch-at-login option are all in Settings. The default hotkey is `⌃⇧V`; record a different one on the Hotkey tab. If the combination is already taken, the app reports it immediately.
 
 > The app UI is currently in Simplified Chinese; menu and settings labels in this README are translations.
+
+### Typing by tag
+
+Menu bar → **Type by Tag** (`按标签输入`) is a one-shot action and does not change normal typing or the `⌃⇧V` hotkey:
+
+- **Separator**: configure it under Settings → General → Tag Input. The default is an English comma `,`. Matching is literal (not regex), and the separator cannot be empty. Spaces, Chinese commas (`，`), and multi-character strings (such as `::`) are allowed.
+- **Splitting and sanitizing**: leading/trailing whitespace is trimmed from each item and empty items are skipped. Embedded newlines and tabs inside a tag become spaces, and control characters such as backspace or Esc are ignored so a tag cannot submit early, switch focus, or abort the run. If the clipboard contains only empty items, no keys are sent.
+- **Return and wait**: every non-empty item — **including the last one** — is typed character by character and followed by one real Return key press. AnyPaste waits for the configured post-Return delay (default 1 second, adjustable from 0.1 to 10 seconds) **only between items**, never after the last Return.
+- **Stopping**: reuses clipboard reading, Accessibility/secure-input checks, menu-dismiss delay, and normal per-character typing. Waits run on the background worker in short slices, so `Esc` or Menu bar → **Stop Typing** takes effect promptly without blocking the UI.
+
+The target field or site must handle Return after typed text as "add/finish this item" (for example, creating a tag). Increase the post-Return wait to 2 seconds or more when submissions are slow.
 
 ### Screenshots
 
@@ -188,7 +200,7 @@ AnyPaste does not modify the pasteboard or invoke system paste. One typing run l
 ## Privacy and security
 
 - **The app never accesses the network on its own**: no account, telemetry, auto-update, or upload logic. Only when you press Check for Updates does the app query GitHub's public API for the latest release tag; it sends no clipboard contents or user data. The installer is what downloads the release.
-- **During normal use, the clipboard is read only when you ask for typing**: on `⌃⇧V` or the "Type Clipboard Now" menu item. No history is saved and there is no background clipboard monitoring.
+- **During normal use, the clipboard is read only when you ask for typing**: on `⌃⇧V` or the "Type Clipboard Now" / "按标签输入" menu items. No history is saved and there is no background clipboard monitoring.
 - **Logs do not contain clipboard text**: logs live at `~/Library/Logs/AnyPaste/anypaste.log`; during normal typing they record events such as launch, hotkey, permission, and character counts. Self-test records only clipboard types and length.
 - **Local signing identity**: the installer creates an `AnyPaste Local Signing` certificate and private key in your login Keychain. Only `/usr/bin/codesign` is authorized to use the key, and the certificate is trusted only for the user-level code signing policy, not as a system root. Uninstall removes it.
 - **The installer is auditable**: it is plain Bash ([dist/install-anypaste-macos.sh](dist/install-anypaste-macos.sh)); downloads are verified against SHA-256 before unpacking.
@@ -242,10 +254,10 @@ Maintainer release: bump `CFBundleShortVersionString` / `CFBundleVersion` in `An
 
 ### Version numbers
 
-Settings → Permissions & Diagnostics shows `v1.2.0 (10)`:
+Settings → Permissions & Diagnostics shows `v1.3.0 (11)`:
 
-- `1.2.0` is the **release version** (`CFBundleShortVersionString`) and matches the GitHub Release tag (`v1.2.0`). The update check compares only this value.
-- `(10)` is the **build number** (`CFBundleVersion`). It increments with every package and distinguishes builds of the same release.
+- `1.3.0` is the **release version** (`CFBundleShortVersionString`) and matches the GitHub Release tag (`v1.3.0`). The update check compares only this value.
+- `(11)` is the **build number** (`CFBundleVersion`). It increments with every package and distinguishes builds of the same release.
 
 Bump both values for a new release, regenerate the project, and publish as described above.
 

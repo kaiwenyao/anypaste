@@ -160,6 +160,15 @@ final class StatusItemController: NSObject, NSMenuDelegate {
         typeItem.isEnabled = settings.isEnabled && !controller.isTyping
         menu.addItem(typeItem)
 
+        let tagItem = NSMenuItem(
+            title: "按标签输入",
+            action: #selector(typeTagsNow(_:)),
+            keyEquivalent: ""
+        )
+        tagItem.target = self
+        tagItem.isEnabled = settings.isEnabled && !controller.isTyping
+        menu.addItem(tagItem)
+
         if controller.isTyping {
             let stopItem = NSMenuItem(title: "停止输入 (Esc)", action: #selector(stopTyping(_:)), keyEquivalent: "")
             stopItem.target = self
@@ -216,6 +225,10 @@ final class StatusItemController: NSObject, NSMenuDelegate {
 
     @objc private func typeClipboardNow(_ sender: Any?) {
         controller.typeClipboardNow(fromMenu: true)
+    }
+
+    @objc private func typeTagsNow(_ sender: Any?) {
+        controller.typeClipboardNow(fromMenu: true, byTag: true)
     }
 
     @objc private func stopTyping(_ sender: Any?) {

@@ -33,6 +33,11 @@ final class KeystrokeTyper {
     private var globalEscapeMonitor: Any?
     private var localEscapeMonitor: Any?
 
+    private enum Mode {
+        case text(String)
+        case tags(text: String, separator: String, returnDelayMs: Int)
+    }
+
     private init() {}
 
     var isRunning: Bool {
@@ -50,6 +55,43 @@ final class KeystrokeTyper {
         progress: ((Int, Int) -> Void)? = nil,
         completion: @escaping (Result<Int, Error>) -> Void
     ) -> Bool {
+        start(
+            mode: .text(text),
+            delayMs: delayMs,
+            layout: layout,
+            progress: progress,
+            completion: completion
+        )
+    }
+
+    /// Tag mode: types each non-empty item followed by a real Return, pausing
+    /// only between items. Runs on the same serial queue and escape monitors.
+    @discardableResult
+    func startTags(
+        text: String,
+        separator: String,
+        returnDelayMs: Int,
+        delayMs: Int,
+        layout: KeyboardLayout = .shared,
+        progress: ((Int, Int) -> Void)? = nil,
+        completion: @escaping (Result<Int, Error>) -> Void
+    ) -> Bool {
+        start(
+            mode: .tags(text: text, separator: separator, returnDelayMs: returnDelayMs),
+            delayMs: delayMs,
+            layout: layout,
+            progress: progress,
+            completion: completion
+        )
+    }
+
+    private func start(
+        mode: Mode,
+        delayMs: Int,
+        layout: KeyboardLayout,
+        progress: ((Int, Int) -> Void)?,
+        completion: @escaping (Result<Int, Error>) -> Void
+    ) -> Bool {
         stateLock.lock()
         if running {
             stateLock.unlock()
@@ -64,7 +106,7 @@ final class KeystrokeTyper {
 
         queue.async { [weak self] in
             guard let self else { return }
-            let result = self.perform(text: text, delayMs: delayMs, layout: layout, progress: progress)
+            let result = self.perform(mode: mode, delayMs: delayMs, layout: layout, progress: progress)
             self.stateLock.lock()
             self.running = false
             self.cancelRequested = false
@@ -125,7 +167,7 @@ final class KeystrokeTyper {
     }
 
     private func perform(
-        text: String,
+        mode: Mode,
         delayMs: Int,
         layout: KeyboardLayout,
         progress: ((Int, Int) -> Void)?
@@ -133,9 +175,27 @@ final class KeystrokeTyper {
         guard AXIsProcessTrusted() else { return .failure(TypingError.notTrusted) }
         guard !IsSecureEventInputEnabled() else { return .failure(TypingError.secureInput) }
 
-        let strokes = KeystrokePlanner.strokes(for: text, layout: layout)
-        guard !strokes.isEmpty else { return .success(0) }
+        switch mode {
+        case .text(let text):
+            let strokes = KeystrokePlanner.strokes(for: text, layout: layout)
+            return perform(strokes: strokes, delayMs: delayMs, progress: progress)
+        case .tags(let text, let separator, let returnDelayMs):
+            let tagSteps = KeystrokePlanner.tagSteps(
+                for: text,
+                separator: separator,
+                returnDelayMs: returnDelayMs,
+                layout: layout
+            )
+            return perform(tagSteps: tagSteps, delayMs: delayMs, progress: progress)
+        }
+    }
 
+    private func perform(
+        strokes: [Stroke],
+        delayMs: Int,
+        progress: ((Int, Int) -> Void)?
+    ) -> Result<Int, Error> {
+        guard !strokes.isEmpty else { return .success(0) }
         guard let source = CGEventSource(stateID: .hidSystemState) else {
             return .failure(TypingError.notTrusted)
         }
@@ -151,8 +211,7 @@ final class KeystrokeTyper {
         var sent = 0
 
         for stroke in strokes {
-            if isCancelRequested() { return .failure(TypingError.cancelled) }
-            if escapeIsDown() { return .failure(TypingError.cancelled) }
+            if isCancelRequested() || escapeIsDown() { return .failure(TypingError.cancelled) }
 
             post(stroke: stroke, source: source)
             sent += 1
@@ -169,6 +228,69 @@ final class KeystrokeTyper {
             DispatchQueue.main.async { progress(strokes.count, strokes.count) }
         }
         return .success(sent)
+    }
+
+    private func perform(
+        tagSteps: [TagStep],
+        delayMs: Int,
+        progress: ((Int, Int) -> Void)?
+    ) -> Result<Int, Error> {
+        let total = tagSteps.reduce(0) { sum, step in
+            if case .strokes(let strokes) = step { return sum + strokes.count }
+            return sum
+        }
+        guard total > 0 else { return .success(0) }
+        guard let source = CGEventSource(stateID: .hidSystemState) else {
+            return .failure(TypingError.notTrusted)
+        }
+
+        var waited = 0
+        while escapeIsDown() && waited < 40 {
+            if isCancelRequested() { return .failure(TypingError.cancelled) }
+            usleep(25_000)
+            waited += 1
+        }
+
+        let delayMicroseconds = useconds_t(max(0, min(delayMs, 200)) * 1000)
+        var sent = 0
+
+        for step in tagSteps {
+            switch step {
+            case .strokes(let strokes):
+                for (index, stroke) in strokes.enumerated() {
+                    if isCancelRequested() || escapeIsDown() { return .failure(TypingError.cancelled) }
+                    post(stroke: stroke, source: source)
+                    sent += 1
+                    let isItemEnd = index == strokes.count - 1
+                    if let progress, sent % 8 == 0 || isItemEnd {
+                        DispatchQueue.main.async { progress(sent, total) }
+                    }
+                    // Per-character delay stays inside a tag; the configured
+                    // return wait and final tag get no extra delay afterwards.
+                    if delayMicroseconds > 0 && !isItemEnd {
+                        usleep(delayMicroseconds)
+                    }
+                }
+            case .wait(let milliseconds):
+                guard waitCancellably(milliseconds: milliseconds) else {
+                    return .failure(TypingError.cancelled)
+                }
+            }
+        }
+
+        return .success(sent)
+    }
+
+    /// Sleeps on the worker queue in short slices so Esc or menu Stop takes
+    /// effect promptly without blocking the main thread.
+    private func waitCancellably(milliseconds: Int) -> Bool {
+        let deadline = Date().addingTimeInterval(TimeInterval(max(0, milliseconds)) / 1000)
+        while true {
+            if isCancelRequested() || escapeIsDown() { return false }
+            let remaining = deadline.timeIntervalSinceNow
+            if remaining <= 0 { return true }
+            usleep(useconds_t(min(remaining, 0.04) * 1_000_000))
+        }
     }
 
     private func post(stroke: Stroke, source: CGEventSource) {

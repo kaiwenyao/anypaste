@@ -56,6 +56,13 @@ final class AppSettings: ObservableObject {
     /// Factory default for the per-character delay. 5 ms keeps up with fast
     /// targets (terminals, remote desktops, Electron apps) better than 1 ms.
     static let defaultDelayMs = 5
+    static let defaultTagSeparator = ","
+    static let defaultTagReturnDelayMs = 1000
+    static let tagReturnDelayMsRange = 100...10_000
+
+    static func clampTagReturnDelayMs(_ value: Int) -> Int {
+        min(max(value, tagReturnDelayMsRange.lowerBound), tagReturnDelayMsRange.upperBound)
+    }
 
     private enum Keys {
         static let enabled = "anypaste.enabled"
@@ -66,6 +73,8 @@ final class AppSettings: ObservableObject {
         static let completedOnboarding = "anypaste.completedOnboarding"
         static let menuTriggerDelayMs = "anypaste.menuTriggerDelayMs"
         static let showInDock = "anypaste.showInDock"
+        static let tagSeparator = "anypaste.tagSeparator"
+        static let tagReturnDelayMs = "anypaste.tagReturnDelayMs"
     }
 
     private let defaults: UserDefaults
@@ -85,6 +94,26 @@ final class AppSettings: ObservableObject {
 
     @Published var delayMs: Int {
         didSet { defaults.set(delayMs, forKey: Keys.delayMs) }
+    }
+
+    @Published var tagSeparator: String {
+        didSet {
+            guard !tagSeparator.isEmpty else {
+                tagSeparator = oldValue
+                return
+            }
+            defaults.set(tagSeparator, forKey: Keys.tagSeparator)
+        }
+    }
+
+    @Published var tagReturnDelayMs: Int {
+        didSet {
+            let clamped = Self.clampTagReturnDelayMs(tagReturnDelayMs)
+            if clamped != tagReturnDelayMs {
+                tagReturnDelayMs = clamped
+            }
+            defaults.set(clamped, forKey: Keys.tagReturnDelayMs)
+        }
     }
 
     @Published var showProgress: Bool {
@@ -134,6 +163,8 @@ final class AppSettings: ObservableObject {
             Keys.hotKeyCode: Int(HotKeyConfig.presetControlShiftV.keyCode),
             Keys.hotKeyModifiers: Int(HotKeyConfig.presetControlShiftV.modifiers),
             Keys.delayMs: Self.defaultDelayMs,
+            Keys.tagSeparator: Self.defaultTagSeparator,
+            Keys.tagReturnDelayMs: Self.defaultTagReturnDelayMs,
             Keys.showProgress: true,
             Keys.completedOnboarding: false,
             Keys.showInDock: true,
@@ -147,6 +178,9 @@ final class AppSettings: ObservableObject {
         hotKey = stored.isUsable ? stored : HotKeyConfig.presetControlShiftV
 
         delayMs = min(max(defaults.integer(forKey: Keys.delayMs), 0), 50)
+        let storedSeparator = defaults.string(forKey: Keys.tagSeparator) ?? ""
+        tagSeparator = storedSeparator.isEmpty ? Self.defaultTagSeparator : storedSeparator
+        tagReturnDelayMs = Self.clampTagReturnDelayMs(defaults.integer(forKey: Keys.tagReturnDelayMs))
         showProgress = defaults.bool(forKey: Keys.showProgress)
         showInDock = defaults.bool(forKey: Keys.showInDock)
         hasCompletedOnboarding = defaults.bool(forKey: Keys.completedOnboarding)
@@ -159,6 +193,8 @@ final class AppSettings: ObservableObject {
     func resetToDefaults() {
         hotKey = .presetControlShiftV
         delayMs = Self.defaultDelayMs
+        tagSeparator = Self.defaultTagSeparator
+        tagReturnDelayMs = Self.defaultTagReturnDelayMs
         showProgress = true
         isEnabled = true
         showInDock = true

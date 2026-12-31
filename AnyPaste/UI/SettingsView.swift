@@ -107,6 +107,36 @@ struct GeneralSettingsTab: View {
                 Toggle("在菜单栏显示输入进度", isOn: $settings.showProgress)
             }
 
+            Section("按标签输入") {
+                TextField("分隔符", text: Binding(
+                    get: { settings.tagSeparator },
+                    set: { if !$0.isEmpty { settings.tagSeparator = $0 } }
+                ))
+                Text("默认英文逗号“,”;字面匹配,不能为空。支持空格、中文逗号、多字符分隔符。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+
+                HStack {
+                    Text("回车后等待")
+                    Slider(
+                        value: Binding(
+                            get: { Double(settings.tagReturnDelayMs) / 1000 },
+                            set: { settings.tagReturnDelayMs = Int(($0 * 1000).rounded()) }
+                        ),
+                        in: 0.1...10,
+                        step: 0.1
+                    )
+                    Text(String(format: "%.1f 秒", Double(settings.tagReturnDelayMs) / 1000))
+                        .monospacedDigit()
+                        .frame(width: 62, alignment: .trailing)
+                }
+                Text("默认 1 秒(可调 0.1–10 秒)。每个标签末尾按一次 Return,仅在标签之间等待;全空不发键。")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             Section("外观") {
                 Toggle("在 Dock 显示图标", isOn: $settings.showInDock)
                 Text("默认开启。关闭后仅在菜单栏显示;若系统未呈现菜单栏图标,应用仍会自动在 Dock 保留入口。")
